@@ -1,0 +1,3 @@
+"""
+Calculs métier pour Foncier
+"""

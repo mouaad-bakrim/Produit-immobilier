@@ -1,0 +1,3 @@
+"""
+Validations custom pour Foncier
+"""

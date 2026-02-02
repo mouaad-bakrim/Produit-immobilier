@@ -1,0 +1,141 @@
+services:
+  # Frontend Next.js
+  frontend:
+    build:
+      context: Produit-immobilier/Frontend-produit
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:5432/api}
+    container_name: bp-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:5432/api}
+      - NODE_ENV=production
+      - NEXT_TELEMETRY_DISABLED=1
+    depends_on:
+      - backend
+    networks:
+      - bp-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Backend FastAPI
+  backend:
+    build:
+      context: Produit-immobilier/Backend-produit
+      dockerfile: Dockerfile
+    container_name: bp-backend
+    ports:
+      - "5432:5432"
+    env_file:
+      - .env
+    environment:
+      # Dans Docker, utiliser les noms de services au lieu de localhost
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=${POSTGRES_PORT:-8002}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_DB=${POSTGRES_DB:-fastapi_db}
+      - MINIO_ENDPOINT=minio:9005
+      - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY:-minioadmin}
+      - MINIO_SECRET_KEY=${MINIO_SECRET_KEY:-minioadmin}
+      - MINIO_USE_SSL=${MINIO_USE_SSL:-false}
+      - MINIO_BUCKET_PREFIX=${MINIO_BUCKET_PREFIX:-bp-}
+      - CORS_ORIGINS=${CORS_ORIGINS}
+      - API_PORT=5432
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks:
+      - bp-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5432/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Base de données PostgreSQL
+  postgres:
+    image: postgres:15-alpine
+    container_name: bp-postgres
+    command: postgres -p ${POSTGRES_PORT:-8002}
+    env_file:
+      - .env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-fastapi_db}
+      PGPORT: ${POSTGRES_PORT:-8002}
+    ports:
+      - "5050:8002"  # Exposition pour développement local (hôte:conteneur)
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-fastapi_db} -p ${POSTGRES_PORT:-8002}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - bp-network
+
+  # Stockage d'objets MinIO
+  minio:
+    image: minio/minio:latest
+    container_name: bp-minio
+    command: server /data --console-address ":9001" --address ":9005"
+    ports:
+      - "9005:9005"
+      - "9001:9001"
+    env_file:
+      - .env
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9005/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - bp-network
+
+  # Interface pgAdmin pour PostgreSQL
+  pgadmin:
+    image: dpage/pgadmin4:8
+    container_name: bp-pgadmin
+    ports:
+      - "8002:5050"
+    env_file:
+      - .env
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-pgadmin@gmail.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-pgadmin}
+      PGADMIN_LISTEN_PORT: 5050
+    depends_on:
+      - postgres
+    networks:
+      - bp-network
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  minio-data:
+
+networks:
+  bp-network:
+    driver: bridge
